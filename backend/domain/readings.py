@@ -40,17 +40,47 @@ def with_window(conn, shift):
     ).fetchall()
 
 
-def classify(conn, items, calculations):
+def classify(conn, items, calculations, tickets):
+    """Persist dispositions and create one follow-up per selected pressure event.
+
+    ``tickets`` maps reading id -> pressure event descriptor.  Readings inside
+    cleaning windows keep the wash exclusion; everything else receives a model
+    margin, but only deterministic pressure events occupy review slots.
+    """
+    updates = []
+    followups = []
     for reading in items:
         wash_id = reading["cleaning_window"]
+        event = tickets.get(reading["id"])
         if wash_id is not None:
-            state, margin = "wash_excluded", None
+            margin = None
+            disposition = "wash_excluded"
+        elif event is None:
+            margin = calculations[reading["id"]]
+            disposition = "normal" if margin >= 0 else "outlier"
         else:
             margin = calculations[reading["id"]]
-            state = "outlier" if margin < 0 else "normal"
+            disposition = "pressure_cutoff" if event["kind"] == "cutoff" else "pressure_dip"
+            followups.append((
+                reading["id"], event["kind"],
+                None if event["severity"] == float("inf") else event["severity"],
+            ))
+        updates.append((reading["id"], disposition, wash_id, margin))
+
+    # One array-driven round trip instead of one statement per reading.
+    reading_ids, dispositions, wash_ids, margins = map(list, zip(*updates)) if updates else ([], [], [], [])
+    conn.execute(
+        "UPDATE patrol_readings r SET disposition=c.disposition, wash_id=c.wash_id, "
+        "model_margin=c.model_margin FROM unnest(%s::bigint[], %s::text[], "
+        "%s::bigint[], %s::double precision[]) AS c(reading_id, disposition, wash_id, model_margin) "
+        "WHERE r.id=c.reading_id",
+        (reading_ids, dispositions, wash_ids, margins),
+    )
+    if followups:
+        f_reading, f_kind, f_severity = map(list, zip(*followups))
         conn.execute(
-            "UPDATE patrol_readings SET disposition=%s, wash_id=%s, model_margin=%s WHERE id=%s",
-            (state, wash_id, margin, reading["id"]),
+            "INSERT INTO spray_followups(reading_id, event_kind, severity, state_reason) "
+            "SELECT reading_id, kind, severity, 'screen' FROM unnest(%s::bigint[], %s::text[], "
+            "%s::double precision[]) AS t(reading_id, kind, severity)",
+            (f_reading, f_kind, f_severity),
         )
-        if state == "outlier":
-            conn.execute("INSERT INTO spray_followups(reading_id) VALUES (%s)", (reading["id"],))

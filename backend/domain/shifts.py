@@ -50,7 +50,7 @@ def close(conn, shift_id, actor_id):
     require(shift, "review")
     remaining = conn.execute(
         "SELECT count(*) AS pending FROM spray_followups f JOIN patrol_readings r ON r.id=f.reading_id "
-        "WHERE r.shift_id=%s AND f.state<>'resolved'",
+        "WHERE r.shift_id=%s AND f.state IN ('open', 'claimed')",
         (shift_id,),
     ).fetchone()
     if remaining["pending"]:

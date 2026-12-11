@@ -1,8 +1,10 @@
 from core.errors import DomainError
 
 RELATED = (
-    "SELECT f.*, r.shift_id, r.captured_at, r.temp_c, r.relative_humidity, r.pressure_kpa, r.model_margin "
+    "SELECT f.*, r.shift_id, r.captured_at, r.temp_c, r.relative_humidity, r.pressure_kpa, r.model_margin, "
+    "w.starts_at AS wash_starts_at, w.ends_at AS wash_ends_at, w.reason AS wash_reason "
     "FROM spray_followups f JOIN patrol_readings r ON r.id=f.reading_id "
+    "LEFT JOIN wash_windows w ON w.id=f.wash_id "
 )
 
 
@@ -13,8 +15,11 @@ def get(conn, followup_id):
     return row
 
 
-def for_shift(conn, shift_id):
-    return conn.execute(RELATED + "WHERE r.shift_id=%s ORDER BY r.captured_at", (shift_id,)).fetchall()
+def for_shift(conn, shift_id, *, include_withdrawn=True):
+    query = RELATED + "WHERE r.shift_id=%s"
+    if not include_withdrawn:
+        query += " AND f.state<>'withdrawn'"
+    return conn.execute(query + " ORDER BY f.id", (shift_id,)).fetchall()
 
 
 def claim(conn, followup_id, actor_id):

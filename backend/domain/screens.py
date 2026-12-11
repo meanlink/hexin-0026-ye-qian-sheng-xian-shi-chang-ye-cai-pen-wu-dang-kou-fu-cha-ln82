@@ -1,7 +1,7 @@
 from core.errors import DomainError
 from core.jobs import enqueue
 
-from domain import readings, references, shifts, thinning_detector, zones
+from domain import pressure_events, readings, references, shifts, thinning_detector, zones
 
 TASK = "screen_mist_shift"
 
@@ -15,9 +15,8 @@ def get(conn, shift_id):
 
 
 def schedule(conn, shift_id):
-    seen = shifts.get(conn, shift_id)
-    zones.get(conn, seen["zone_id"], lock=True)
     shift = shifts.get(conn, shift_id, lock=True)
+    zones.get(conn, shift["zone_id"], lock=True)
     existing = get(conn, shift_id)
     if existing is not None:
         job = conn.execute("SELECT status FROM jobs WHERE id=%s", (existing["job_id"],)).fetchone()
@@ -55,10 +54,13 @@ def execute(conn, shift_id):
     observed = readings.with_window(conn, shift)
     eligible = [row for row in observed if row["cleaning_window"] is None]
     margins = thinning_detector.margins(baseline, eligible, zone["target_pressure_kpa"])
-    readings.classify(conn, observed, margins)
+    events = pressure_events.detect(eligible, zone["target_pressure_kpa"])
+    tickets = pressure_events.select_tickets(events)
+    readings.classify(conn, observed, margins, tickets)
+    ticket_count = len(tickets)
     conn.execute(
         "UPDATE shift_screens SET scored_count=%s, excluded_count=%s, outlier_count=%s WHERE shift_id=%s",
-        (len(eligible), len(observed) - len(eligible), sum(x < 0 for x in margins.values()), shift_id),
+        (len(eligible), len(observed) - len(eligible), ticket_count, shift_id),
     )
     conn.execute("UPDATE patrol_shifts SET state='review' WHERE id=%s", (shift_id,))
     return get(conn, shift_id)

@@ -2,8 +2,8 @@ from fastapi import APIRouter, Depends
 
 from core.access import allow
 from core.db import transaction
-from domain import readings, screens, shifts, zones
-from domain.inputs import SampleBatch, ShiftInput
+from domain import backfill, readings, screens, shifts, zones
+from domain.inputs import BackfillInput, SampleBatch, ShiftInput
 
 router = APIRouter(tags=["Patrol shift and screening"])
 operator = allow("admin", "operator")
@@ -46,6 +46,12 @@ def submit_readings(shift_id: int, body: SampleBatch, _user=Depends(operator)):
 def screen(shift_id: int, _user=Depends(operator)):
     with transaction() as conn:
         return screens.schedule(conn, shift_id)
+
+
+@router.post("/shifts/{shift_id}/wash-backfills", status_code=201)
+def backfill_wash(shift_id: int, body: BackfillInput, _user=Depends(operator)):
+    with transaction() as conn:
+        return backfill.backfill(conn, shift_id, body)
 
 
 @router.post("/shifts/{shift_id}/close")

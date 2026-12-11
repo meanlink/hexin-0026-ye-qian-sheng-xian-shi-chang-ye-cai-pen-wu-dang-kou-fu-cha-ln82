@@ -1,5 +1,11 @@
 from domain import zones
 
+# One bucket per 30 s of reference history.  When a season logs 20 snapshots per
+# minute while another logs one, keeping a single snapshot per bucket prevents
+# the dense season from dominating the isolation forest purely by row count.
+BUCKET_SECONDS = 30
+REFERENCE_LIMIT = 1000
+
 
 def recent(conn, zone_id):
     return conn.execute(
@@ -21,14 +27,19 @@ def collect(conn, zone_id, samples):
 
 
 def candidates(conn, zone_id, starts_at):
-    return conn.execute(
+    rows = conn.execute(
         "SELECT r.id, r.captured_at, r.temp_c, r.relative_humidity, r.pressure_kpa "
         "FROM reference_samples r WHERE r.zone_id=%s AND r.captured_at<%s "
         "AND NOT EXISTS (SELECT 1 FROM wash_windows w WHERE w.zone_id=r.zone_id "
         "AND w.starts_at<=r.captured_at AND w.ends_at>r.captured_at) "
-        "ORDER BY r.captured_at DESC LIMIT 1000",
-        (zone_id, starts_at),
+        "ORDER BY r.captured_at DESC LIMIT %s",
+        (zone_id, starts_at, REFERENCE_LIMIT),
     ).fetchall()
+    chosen = {}
+    for row in rows:
+        bucket = int(row["captured_at"].timestamp() // BUCKET_SECONDS)
+        chosen.setdefault(bucket, row)
+    return sorted(chosen.values(), key=lambda row: row["captured_at"], reverse=True)
 
 
 def frozen(conn, ids):

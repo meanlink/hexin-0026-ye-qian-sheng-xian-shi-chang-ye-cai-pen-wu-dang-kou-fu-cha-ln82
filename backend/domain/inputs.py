@@ -28,6 +28,10 @@ class WashInput(Interval):
     reason: str = Field(min_length=2, max_length=250)
 
 
+class BackfillInput(WashInput):
+    receipt_key: str = Field(min_length=8, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{7,79}$")
+
+
 class ShiftInput(Interval):
     shift_code: str = Field(pattern=r"^[A-Z][A-Z0-9-]{2,29}$")
 

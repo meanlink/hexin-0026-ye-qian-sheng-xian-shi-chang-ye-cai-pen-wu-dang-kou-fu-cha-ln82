@@ -12,14 +12,29 @@ def listing(conn, zone_id):
 
 def add(conn, zone_id, window):
     zones.get(conn, zone_id, lock=True)
+    return _insert(conn, zone_id, window, reject_frozen=True)
+
+
+def add_locked(conn, zone_id, window):
+    """Insert a wash window while the caller already holds zone/shift locks.
+
+    Late backfill is allowed to overlap a shift under review; the backfill
+    module decides which open tickets the window withdraws.  Overlapping wash
+    windows themselves remain forbidden.
+    """
+    return _insert(conn, zone_id, window, reject_frozen=False)
+
+
+def _insert(conn, zone_id, window, *, reject_frozen):
     both_ends = (zone_id, window.ends_at, window.starts_at)
-    frozen = conn.execute(
-        "SELECT id FROM patrol_shifts WHERE zone_id=%s AND starts_at<%s AND ends_at>%s "
-        "AND state<>'collecting' LIMIT 1",
-        both_ends,
-    ).fetchone()
-    if frozen is not None:
-        raise DomainError(409, "The cleaning window overlaps a shift whose screening has started")
+    if reject_frozen:
+        frozen = conn.execute(
+            "SELECT id FROM patrol_shifts WHERE zone_id=%s AND starts_at<%s AND ends_at>%s "
+            "AND state<>'collecting' LIMIT 1",
+            both_ends,
+        ).fetchone()
+        if frozen is not None:
+            raise DomainError(409, "The cleaning window overlaps a shift whose screening has started")
     collision = conn.execute(
         "SELECT id FROM wash_windows WHERE zone_id=%s AND starts_at<%s AND ends_at>%s LIMIT 1",
         both_ends,

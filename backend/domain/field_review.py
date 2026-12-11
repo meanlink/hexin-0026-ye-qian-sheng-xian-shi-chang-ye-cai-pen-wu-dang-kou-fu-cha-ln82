@@ -7,6 +7,8 @@ def in_review(conn, followup_id):
     first = followup_store.get(conn, followup_id)
     shift = shifts.get(conn, first["shift_id"], lock=True)
     shifts.require(shift, "review")
+    if first["state"] == "withdrawn":
+        raise DomainError(409, "This follow-up was withdrawn after a late wash record")
     return followup_store.get(conn, followup_id)
 
 

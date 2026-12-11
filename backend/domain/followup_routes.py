@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from core.access import allow
 from core.db import transaction
@@ -10,10 +10,10 @@ inspector = allow("admin", "operator")
 
 
 @router.get("/shifts/{shift_id}/followups")
-def list_followups(shift_id: int, _user=Depends(allow())):
+def list_followups(shift_id: int, include_withdrawn: bool = Query(True), _user=Depends(allow())):
     with transaction() as conn:
         shifts.get(conn, shift_id)
-        return followup_store.for_shift(conn, shift_id)
+        return followup_store.for_shift(conn, shift_id, include_withdrawn=include_withdrawn)
 
 
 @router.get("/followups/{followup_id}")
